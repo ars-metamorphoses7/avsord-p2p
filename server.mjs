@@ -95,8 +95,11 @@ function roomPermissions(socket, room) {
 
 // Profile images travel as data URLs. Oversized ones are dropped instead of
 // truncated: a truncated base64 payload is a corrupt image on every client.
-const MAX_AVATAR_CHARS = 760_000;
-const MAX_COVER_CHARS = 1_450_000;
+// Animated avatars may be up to 10 MB (base64 grows that to ~13.4 M chars).
+// Covers are a still JPEG of up to ~2.5 M chars or a GIF of up to 1 MB.
+const base64Chars = (bytes) => Math.ceil(bytes / 3) * 4 + 64;
+const MAX_AVATAR_CHARS = base64Chars(10 * 1024 * 1024);
+const MAX_COVER_CHARS = 2_600_000;
 
 function cleanImageDataUrl(value, maxChars) {
   const image = String(value || '');
@@ -112,8 +115,17 @@ function cleanCover(value) {
   return cleanImageDataUrl(value, MAX_COVER_CHARS);
 }
 
+function cleanCoverFrame(value) {
+  const clamp = (number, min, max, fallback) => (Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback);
+  return {
+    x: clamp(Number(value?.x), 0, 100, 50),
+    y: clamp(Number(value?.y), 0, 100, 50),
+    zoom: clamp(Number(value?.zoom), 1, 4, 1),
+  };
+}
+
 function publicPeer(peer) {
-  return { peerId: peer.peerId, clientId: peer.clientId, name: peer.name, avatar: peer.avatar, cover: peer.cover, status: peer.status, joinedAt: peer.joinedAt };
+  return { peerId: peer.peerId, clientId: peer.clientId, name: peer.name, avatar: peer.avatar, cover: peer.cover, coverFrame: peer.coverFrame, status: peer.status, joinedAt: peer.joinedAt };
 }
 
 function cleanPresence(value) {
@@ -298,6 +310,7 @@ wss.on('connection', (socket, request) => {
   socket.name = 'Você';
   socket.avatar = '';
   socket.cover = '';
+  socket.coverFrame = cleanCoverFrame();
   socket.status = 'online';
   sockets.add(socket);
   send(socket, { type: 'hello', peerId: socket.peerId, server: { id: serverIdentity.id, name: serverIdentity.name }, isAdmin: socket.isAdmin });
@@ -340,6 +353,7 @@ wss.on('connection', (socket, request) => {
       const name = cleanText(message.name, 32) || 'Você';
       const avatar = cleanAvatar(message.avatar);
       const cover = cleanCover(message.cover);
+      const coverFrame = cleanCoverFrame(message.coverFrame);
       const status = cleanPresence(message.status);
       const clientId = cleanText(message.clientId, 96) || socket.peerId;
       const requestedLabel = cleanText(message.roomName, 48);
@@ -363,6 +377,7 @@ wss.on('connection', (socket, request) => {
         socket.name = name;
         socket.avatar = avatar;
         socket.cover = cover;
+        socket.coverFrame = coverFrame;
         socket.status = status;
         socket.clientId = clientId;
         if (!room.createdAt) room.createdAt = Date.now();
@@ -409,6 +424,7 @@ wss.on('connection', (socket, request) => {
       socket.name = name;
       socket.avatar = avatar;
       socket.cover = cover;
+      socket.coverFrame = coverFrame;
       socket.status = status;
       socket.joinedAt = Date.now();
       room.members.set(socket.peerId, socket);
@@ -511,8 +527,13 @@ wss.on('connection', (socket, request) => {
       socket.name = name;
       if (message.avatar !== undefined) socket.avatar = cleanAvatar(message.avatar);
       if (message.cover !== undefined) socket.cover = cleanCover(message.cover);
+      if (message.coverFrame !== undefined) socket.coverFrame = cleanCoverFrame(message.coverFrame);
       if (message.status !== undefined) socket.status = cleanPresence(message.status);
-      broadcast(room, { type: 'peer-updated', peer: publicPeer(socket) }, socket.peerId);
+      // Images are only relayed when they changed: they can reach ~14 MB.
+      const peer = publicPeer(socket);
+      if (message.avatar === undefined) delete peer.avatar;
+      if (message.cover === undefined) delete peer.cover;
+      broadcast(room, { type: 'peer-updated', peer }, socket.peerId);
       broadcastRooms();
       return;
     }

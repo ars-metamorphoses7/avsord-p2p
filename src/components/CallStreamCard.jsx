@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PixelIcon } from './Win98Icons.jsx';
+import { coverFrameStyle } from '../media/profileImages.js';
 import { startVideoFrameCollector } from '../media/videoFrameCollector.js';
 
 const MIN_STREAM_ZOOM = 1;
@@ -70,6 +71,7 @@ export function MediaElement({ stream, muted = false, volume = 1, sinkId = '', c
 export function CallStreamCard({
   avatar,
   cover = '',
+  coverFrame,
   diagnosticsSession,
   hasVideo,
   isDeafened,
@@ -196,7 +198,7 @@ export function CallStreamCard({
             ? 'use a roda do mouse para aplicar zoom · clique duas vezes para restaurar'
             : 'clique duas vezes para maximizar/restaurar'}
       >
-        {cover && !showsLiveVideo && <img className="call-stream-cover" src={cover} alt="" aria-hidden="true" draggable={false} />}
+        {cover && !showsLiveVideo && <img className="call-stream-cover" src={cover} alt="" aria-hidden="true" draggable={false} style={coverFrameStyle(coverFrame)} />}
         {showsLiveVideo ? (
           <div
             className="call-stream-media-frame"

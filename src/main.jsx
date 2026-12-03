@@ -19,6 +19,8 @@ import { useScreenShare } from './hooks/useScreenShare.js';
 import { playTransmissionSound } from './media/callSounds.js';
 import { flushScreenShareDiagnosticsSession } from './media/screenShareDiagnostics.js';
 import { normalizeScreenShareProfileId } from './media/screenShareProfiles.js';
+import { coverFrameStyle, DEFAULT_COVER_FRAME, isAnimatedImageDataUrl, normalizeCoverFrame, prepareProfileAvatar, prepareProfileCover, readStoredProfileImages, writeStoredProfileImages } from './media/profileImages.js';
+import { CoverFrameEditor } from './components/CoverFrameEditor.jsx';
 import { readScreenPlaybackPolicy, saveScreenPlaybackPolicy, SCREEN_PLAYBACK_OPTIONS } from './media/screenPlaybackPolicy.js';
 import { usePeerMesh } from './webrtc/usePeerMesh.js';
 import { useScreenSfu } from './webrtc/useScreenSfu.js';
@@ -49,6 +51,15 @@ const PROFILE_STATUS_KEY = 'jump-profile-status';
 const PROFILE_AVATAR_KEY = 'jump-avatar';
 const PROFILE_AVATAR_STILL_KEY = 'jump-avatar-still';
 const PROFILE_COVER_KEY = 'jump-cover';
+const PROFILE_COVER_FRAME_KEY = 'jump-cover-frame';
+
+function readStoredCoverFrame() {
+  try {
+    return normalizeCoverFrame(JSON.parse(localStorage.getItem(PROFILE_COVER_FRAME_KEY) || 'null'));
+  } catch {
+    return { ...DEFAULT_COVER_FRAME };
+  }
+}
 const MESSAGE_CLOCK_KEY = 'jump-message-clock';
 const CALL_CHAT_SPLIT_KEY = 'jump-call-chat-split';
 
@@ -738,105 +749,9 @@ function sortDirectMessages(messages) {
   return [...messages].sort(compareMessages).slice(-MAX_DIRECT_MESSAGES);
 }
 
-// Profile images: still images are center-cropped and compressed to a fixed
-// frame; GIFs keep their bytes (re-encoding on a canvas would drop the
-// animation) and are cropped on screen with object-fit: cover.
-const PROFILE_AVATAR_SIZE = 256;
-const PROFILE_AVATAR_STILL_SIZE = 96;
-const PROFILE_COVER_WIDTH = 960;
-const PROFILE_COVER_HEIGHT = 320;
-const MAX_PROFILE_SOURCE_BYTES = 8 * 1024 * 1024;
-// Kept below the signaling server limits (MAX_AVATAR_CHARS / MAX_COVER_CHARS).
-const MAX_AVATAR_GIF_BYTES = 512 * 1024;
-const MAX_COVER_GIF_BYTES = 1024 * 1024;
-const MAX_COVER_STILL_CHARS = 500_000;
 // Contacts live in localStorage (~5 MB quota), so animated avatars of friends
 // are only kept in memory.
 const MAX_PERSISTED_CONTACT_AVATAR_CHARS = 200_000;
-
-function loadImageFromFile(file) {
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => { URL.revokeObjectURL(objectUrl); resolve(image); };
-    image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('invalid-image')); };
-    image.src = objectUrl;
-  });
-}
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('invalid-image'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function renderCroppedImage(image, width, height, quality) {
-  const sourceRatio = image.naturalWidth / image.naturalHeight;
-  const targetRatio = width / height;
-  let sw = image.naturalWidth;
-  let sh = image.naturalHeight;
-  if (sourceRatio > targetRatio) sw = sh * targetRatio;
-  else sh = sw / targetRatio;
-  const sx = (image.naturalWidth - sw) / 2;
-  const sy = (image.naturalHeight - sh) / 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  context.fillStyle = '#c0c0c0';
-  context.fillRect(0, 0, width, height);
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(image, sx, sy, sw, sh, 0, 0, width, height);
-  return canvas.toDataURL('image/jpeg', quality);
-}
-
-function isGifFile(file) {
-  return file?.type === 'image/gif';
-}
-
-function isAnimatedImageDataUrl(value) {
-  return String(value || '').startsWith('data:image/gif');
-}
-
-function profileImageError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
-function assertProfileImageFile(file) {
-  if (!file?.type?.startsWith('image/')) throw profileImageError('invalid-type', 'Escolha um arquivo de imagem (PNG, JPG, WEBP ou GIF).');
-  if (file.size > MAX_PROFILE_SOURCE_BYTES) throw profileImageError('too-large', 'Escolha uma imagem de até 8 MB.');
-}
-
-// Returns { avatar, still }: `avatar` is shown on the profile and in calls;
-// `still` is a small static frame embedded in every chat message.
-async function prepareProfileAvatar(file) {
-  assertProfileImageFile(file);
-  const image = await loadImageFromFile(file);
-  if (isGifFile(file)) {
-    if (file.size > MAX_AVATAR_GIF_BYTES) throw profileImageError('gif-too-large', 'GIFs de perfil podem ter até 512 KB.');
-    const avatar = await readFileAsDataUrl(file);
-    return { avatar, still: renderCroppedImage(image, PROFILE_AVATAR_STILL_SIZE, PROFILE_AVATAR_STILL_SIZE, 0.8) };
-  }
-  const avatar = renderCroppedImage(image, PROFILE_AVATAR_SIZE, PROFILE_AVATAR_SIZE, 0.85);
-  return { avatar, still: avatar };
-}
-
-async function prepareProfileCover(file) {
-  assertProfileImageFile(file);
-  const image = await loadImageFromFile(file);
-  if (isGifFile(file)) {
-    if (file.size > MAX_COVER_GIF_BYTES) throw profileImageError('gif-too-large', 'GIFs de capa podem ter até 1 MB.');
-    return readFileAsDataUrl(file);
-  }
-  let cover = renderCroppedImage(image, PROFILE_COVER_WIDTH, PROFILE_COVER_HEIGHT, 0.82);
-  if (cover.length > MAX_COVER_STILL_CHARS) cover = renderCroppedImage(image, PROFILE_COVER_WIDTH, PROFILE_COVER_HEIGHT, 0.65);
-  return cover;
-}
 
 function audioConstraints(deviceId = '') {
   const audio = {
@@ -1100,6 +1015,10 @@ function App() {
   const [profileAvatar, setProfileAvatar] = useState(() => localStorage.getItem(PROFILE_AVATAR_KEY) || '');
   const [profileAvatarStill, setProfileAvatarStill] = useState(() => localStorage.getItem(PROFILE_AVATAR_STILL_KEY) || '');
   const [profileCover, setProfileCover] = useState(() => localStorage.getItem(PROFILE_COVER_KEY) || '');
+  const [profileCoverFrame, setProfileCoverFrame] = useState(readStoredCoverFrame);
+  const [coverEditor, setCoverEditor] = useState(null);
+  const [profileImageNotice, setProfileImageNotice] = useState('');
+  const [profileImageBusy, setProfileImageBusy] = useState(false);
   const [profileStatus, setProfileStatus] = useState(() => normalizePresenceStatus(localStorage.getItem(PROFILE_STATUS_KEY) || 'online'));
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
@@ -1195,6 +1114,7 @@ function App() {
   const displayNameRef = useRef(displayName);
   const profileAvatarRef = useRef(profileAvatar);
   const profileCoverRef = useRef(profileCover);
+  const profileCoverFrameRef = useRef(profileCoverFrame);
   // Chat messages embed the sender avatar; an animated GIF there would be
   // copied into every message, so they carry a small static frame instead.
   const messageAvatarRef = useRef('');
@@ -1345,6 +1265,7 @@ function App() {
   useEffect(() => { peersRef.current = peers; }, [peers]);
   useEffect(() => { profileAvatarRef.current = profileAvatar; }, [profileAvatar]);
   useEffect(() => { profileCoverRef.current = profileCover; }, [profileCover]);
+  useEffect(() => { profileCoverFrameRef.current = profileCoverFrame; }, [profileCoverFrame]);
   useEffect(() => { profileStatusRef.current = profileStatus; }, [profileStatus]);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
   useEffect(() => { isDeafenedRef.current = isDeafened; }, [isDeafened]);
@@ -1383,13 +1304,18 @@ function App() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [roomInfoOpen]);
   useEffect(() => {
-    if (!profileSettingsOpen) return undefined;
+    if (!profileSettingsOpen) {
+      setProfileImageNotice('');
+      return undefined;
+    }
+    // While the cover editor is on top, Escape belongs to it.
+    if (coverEditor) return undefined;
     const closeOnEscape = (event) => {
       if (event.key === 'Escape') setProfileSettingsOpen(false);
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [profileSettingsOpen]);
+  }, [coverEditor, profileSettingsOpen]);
   useEffect(() => {
     if (!appSettingsOpen) return undefined;
     const closeOnEscape = (event) => {
@@ -2306,7 +2232,8 @@ function App() {
       return;
     }
     if (message.type === 'peer-updated') {
-      setPeers((current) => current.map((peer) => peer.peerId === message.peer.peerId ? message.peer : peer));
+      // Profile updates only carry the fields that changed (images are large).
+      setPeers((current) => current.map((peer) => peer.peerId === message.peer.peerId ? { ...peer, ...message.peer } : peer));
       rememberContact(message.peer, { connected: true, status: message.peer.status || 'online' });
       return;
     }
@@ -2354,7 +2281,7 @@ function App() {
         wsRef.current = socket;
         socket.onopen = () => {
           setSignalStatus('connected');
-          if (roomIdRef.current) sendSignal({ type: 'join', roomId: roomIdRef.current, roomName: roomNameRef.current, password: roomPasswordRef.current, name: displayNameRef.current, avatar: profileAvatarRef.current, cover: profileCoverRef.current, status: profileStatusRef.current, clientId: clientIdRef.current, ownerKey: ownerKeyRef.current });
+          if (roomIdRef.current) sendSignal({ type: 'join', roomId: roomIdRef.current, roomName: roomNameRef.current, password: roomPasswordRef.current, name: displayNameRef.current, avatar: profileAvatarRef.current, cover: profileCoverRef.current, coverFrame: profileCoverFrameRef.current, status: profileStatusRef.current, clientId: clientIdRef.current, ownerKey: ownerKeyRef.current });
         };
         socket.onmessage = (event) => {
           try { handleSignalMessage(JSON.parse(event.data)); } catch { /* Ignore malformed packets. */ }
@@ -2629,7 +2556,7 @@ function App() {
     setRoomCreatedAt(0);
     void loadRoomMessages(normalizedId);
     window.history.replaceState({}, '', roomLocation(normalizedId));
-    sendSignal({ type: 'join', roomId: normalizedId, roomName: normalizedName, password: normalizedPassword, name: displayNameRef.current, avatar: profileAvatarRef.current, cover: profileCoverRef.current, status: profileStatusRef.current, clientId: clientIdRef.current, ownerKey: ownerKeyRef.current });
+    sendSignal({ type: 'join', roomId: normalizedId, roomName: normalizedName, password: normalizedPassword, name: displayNameRef.current, avatar: profileAvatarRef.current, cover: profileCoverRef.current, coverFrame: profileCoverFrameRef.current, status: profileStatusRef.current, clientId: clientIdRef.current, ownerKey: ownerKeyRef.current });
     setMobileSidebarOpen(false);
   }, [closeAllPeers, closeDirectChat, leaveCall, loadRoomMessages, markUnreadAsRead, sendSignal]);
 
@@ -2940,73 +2867,110 @@ function App() {
     localStorage.setItem(PROFILE_STATUS_KEY, nextStatus);
     setProfileStatus(nextStatus);
     setProfileSettingsOpen(false);
-    sendSignal({ type: 'profile', name: nextName, avatar: profileAvatarRef.current, cover: profileCoverRef.current, status: nextStatus });
+    sendSignal({ type: 'profile', name: nextName, status: nextStatus });
   }, [nameDraft, sendSignal]);
 
   const updateProfileStatus = useCallback((nextStatus) => {
     const normalized = normalizePresenceStatus(nextStatus);
     profileStatusRef.current = normalized;
     setProfileStatus(normalized);
-    sendSignal({ type: 'profile', name: displayNameRef.current, avatar: profileAvatarRef.current, cover: profileCoverRef.current, status: normalized });
+    sendSignal({ type: 'profile', name: displayNameRef.current, status: normalized });
   }, [sendSignal]);
 
-  const publishProfileImages = useCallback(() => {
-    sendSignal({ type: 'profile', name: displayNameRef.current, avatar: profileAvatarRef.current, cover: profileCoverRef.current, status: profileStatusRef.current });
+  // Only the changed fields are sent: images reach ~14 MB as data URLs.
+  const publishProfileImages = useCallback((fields) => {
+    sendSignal({ type: 'profile', name: displayNameRef.current, status: profileStatusRef.current, ...fields });
   }, [sendSignal]);
 
-  // A big GIF may not fit the localStorage quota; it still applies for this
-  // session, the user is only told it will not survive a restart.
-  const storeProfileImage = useCallback((key, value) => {
-    try {
-      if (value) localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
-      return true;
-    } catch {
-      return false;
-    }
+  // Images live in IndexedDB; the old localStorage copies are dropped to free
+  // the quota once IndexedDB holds them.
+  const persistProfileImages = useCallback(async (values, legacyKeys) => {
+    const stored = await writeStoredProfileImages(values);
+    if (stored) legacyKeys.forEach((key) => { try { localStorage.removeItem(key); } catch { /* ignore */ } });
+    else setProfileImageNotice('A imagem foi aplicada, mas não pôde ser salva para a próxima vez que o app abrir.');
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void readStoredProfileImages().then((stored) => {
+      if (!active || !stored) return;
+      const fields = {};
+      if (stored.avatar && stored.avatar !== profileAvatarRef.current) {
+        profileAvatarRef.current = stored.avatar;
+        setProfileAvatar(stored.avatar);
+        setProfileAvatarStill(stored.still || '');
+        fields.avatar = stored.avatar;
+      }
+      if (stored.cover && stored.cover !== profileCoverRef.current) {
+        profileCoverRef.current = stored.cover;
+        setProfileCover(stored.cover);
+        fields.cover = stored.cover;
+        fields.coverFrame = profileCoverFrameRef.current;
+      }
+      if (Object.keys(fields).length) publishProfileImages(fields);
+    });
+    return () => { active = false; };
+  }, [publishProfileImages]);
+
   const applyProfileAvatar = useCallback(({ avatar, still }) => {
-    const stored = storeProfileImage(PROFILE_AVATAR_KEY, avatar) && storeProfileImage(PROFILE_AVATAR_STILL_KEY, still);
     profileAvatarRef.current = avatar;
     setProfileAvatar(avatar);
     setProfileAvatarStill(still);
-    publishProfileImages();
-    if (!stored) setPermissionError('A foto foi aplicada, mas é grande demais para ficar salva depois de fechar o app.');
-  }, [publishProfileImages, storeProfileImage]);
+    publishProfileImages({ avatar });
+    void persistProfileImages({ avatar, still }, [PROFILE_AVATAR_KEY, PROFILE_AVATAR_STILL_KEY]);
+  }, [persistProfileImages, publishProfileImages]);
 
-  const applyProfileCover = useCallback((cover) => {
-    const stored = storeProfileImage(PROFILE_COVER_KEY, cover);
+  const applyProfileCover = useCallback((cover, frame) => {
+    const coverFrame = normalizeCoverFrame(frame);
+    const coverChanged = cover !== profileCoverRef.current;
     profileCoverRef.current = cover;
+    profileCoverFrameRef.current = coverFrame;
     setProfileCover(cover);
-    publishProfileImages();
-    if (!stored) setPermissionError('A capa foi aplicada, mas é grande demais para ficar salva depois de fechar o app.');
-  }, [publishProfileImages, storeProfileImage]);
+    setProfileCoverFrame(coverFrame);
+    try { localStorage.setItem(PROFILE_COVER_FRAME_KEY, JSON.stringify(coverFrame)); } catch { /* ignore */ }
+    publishProfileImages(coverChanged ? { cover, coverFrame } : { coverFrame });
+    if (coverChanged) void persistProfileImages({ cover }, [PROFILE_COVER_KEY]);
+  }, [persistProfileImages, publishProfileImages]);
+
+  const readProfileImageFile = useCallback(async (event, prepare) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return null;
+    setProfileImageNotice('');
+    setProfileImageBusy(true);
+    try {
+      return await prepare(file);
+    } catch (error) {
+      setProfileImageNotice(error?.code ? error.message : 'Não foi possível carregar essa imagem.');
+      return null;
+    } finally {
+      setProfileImageBusy(false);
+    }
+  }, []);
 
   const handleProfilePhoto = useCallback(async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      applyProfileAvatar(await prepareProfileAvatar(file));
-    } catch (error) {
-      setPermissionError(error?.code ? error.message : 'Não foi possível carregar essa foto.');
-    }
-  }, [applyProfileAvatar]);
+    const result = await readProfileImageFile(event, prepareProfileAvatar);
+    if (result) applyProfileAvatar(result);
+  }, [applyProfileAvatar, readProfileImageFile]);
 
+  // A new cover opens the framing editor first; it is applied on save.
   const handleProfileCover = useCallback(async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      applyProfileCover(await prepareProfileCover(file));
-    } catch (error) {
-      setPermissionError(error?.code ? error.message : 'Não foi possível carregar essa capa.');
-    }
-  }, [applyProfileCover]);
+    const result = await readProfileImageFile(event, prepareProfileCover);
+    if (result) setCoverEditor({ cover: result.cover, frame: { ...DEFAULT_COVER_FRAME } });
+  }, [readProfileImageFile]);
+
+  const openCoverFrameEditor = useCallback(() => {
+    if (profileCoverRef.current) setCoverEditor({ cover: profileCoverRef.current, frame: profileCoverFrameRef.current });
+  }, []);
+
+  const saveCoverFrame = useCallback((frame) => {
+    if (!coverEditor) return;
+    applyProfileCover(coverEditor.cover, frame);
+    setCoverEditor(null);
+  }, [applyProfileCover, coverEditor]);
 
   const removeProfilePhoto = useCallback(() => applyProfileAvatar({ avatar: '', still: '' }), [applyProfileAvatar]);
-  const removeProfileCover = useCallback(() => applyProfileCover(''), [applyProfileCover]);
+  const removeProfileCover = useCallback(() => applyProfileCover('', DEFAULT_COVER_FRAME), [applyProfileCover]);
 
   const createRoom = useCallback((event) => {
     event.preventDefault();
@@ -3271,9 +3235,9 @@ function App() {
 
   const peerCount = signalStatus === 'connected' ? peers.length + 1 : 0;
   const participants = useMemo(() => [
-    { peerId: 'self', name: displayName, avatar: profileAvatar, cover: profileCover, self: true },
+    { peerId: 'self', name: displayName, avatar: profileAvatar, cover: profileCover, coverFrame: profileCoverFrame, self: true },
     ...peers,
-  ], [displayName, peers, profileAvatar, profileCover]);
+  ], [displayName, peers, profileAvatar, profileCover, profileCoverFrame]);
   const activeCallParticipants = useMemo(() => participants.filter((person) => person.self ? inCall : remoteCallStates[person.peerId]?.inCall === true), [inCall, participants, remoteCallStates]);
   const hasActiveCall = Boolean(inCall || Object.values(remoteCallStates).some((state) => state.inCall === true));
   const fieldDiagnosticsEnabled = fieldDiagnosticsConfig.enabled === true || globalThis.jumpDesktop?.streamDiagnosticsEnabled === true;
@@ -3566,6 +3530,7 @@ function App() {
                               key={person.peerId}
                               avatar={<Avatar initials={initialsFor(person.name)} tone={person.self ? 'yellow' : toneFor(person.peerId)} size="xl" src={person.avatar} alt={person.name} live={person.self || Boolean(remoteStreams[person.peerId])} speaking={personIsSpeaking} />}
                               cover={person.cover || ''}
+                              coverFrame={person.coverFrame}
                               diagnosticsSession={person.self ? null : remoteBundle?.screenShareDiagnosticsSession}
                               hasVideo={hasVideo}
                               isDeafened={isDeafened}
@@ -3836,9 +3801,10 @@ function App() {
               <input ref={profilePhotoInputRef} className="hidden-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleProfilePhoto} />
               <input ref={profileCoverInputRef} className="hidden-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleProfileCover} />
               <div className={`profile-settings-cover ${profileCover ? 'has-cover' : ''}`}>
-                {profileCover ? <img src={profileCover} alt="" /> : <span>Sem capa — nas chamadas aparece o fundo padrão</span>}
+                {profileCover ? <img src={profileCover} alt="" style={coverFrameStyle(profileCoverFrame)} /> : <span>Sem capa — nas chamadas aparece o fundo padrão</span>}
                 <div className="profile-settings-cover-actions">
-                  <button type="button" className="profile-change-photo" onClick={() => profileCoverInputRef.current?.click()}><PixelIcon name="camera" size={14} /> {profileCover ? 'Mudar capa' : 'Adicionar capa'}</button>
+                  <button type="button" className="profile-change-photo" disabled={profileImageBusy} onClick={() => profileCoverInputRef.current?.click()}><PixelIcon name="camera" size={14} /> {profileCover ? 'Mudar capa' : 'Adicionar capa'}</button>
+                  {profileCover && <button type="button" className="profile-change-photo" onClick={openCoverFrameEditor}>Ajustar</button>}
                   {profileCover && <button type="button" className="profile-change-photo" onClick={removeProfileCover}>Remover</button>}
                 </div>
               </div>
@@ -3846,8 +3812,9 @@ function App() {
                 <button type="button" className="profile-settings-avatar-button" onClick={() => profilePhotoInputRef.current?.click()} aria-label="Mudar imagem do perfil">
                   <Avatar initials={initialsFor(displayName)} tone="yellow" size="lg" src={profileAvatar} alt={displayName} presence={profileStatus} />
                 </button>
-                <div><strong>{displayName}</strong><small>Identidade deste computador</small><div className="profile-photo-actions"><button type="button" className="profile-change-photo" onClick={() => profilePhotoInputRef.current?.click()}><PixelIcon name="camera" size={14} /> Mudar imagem</button>{profileAvatar && <button type="button" className="profile-change-photo" onClick={removeProfilePhoto}>Remover</button>}</div><small className="profile-photo-hint">PNG, JPG, WEBP ou GIF. A imagem é cortada no quadrado.</small></div>
+                <div><strong>{displayName}</strong><small>Identidade deste computador</small><div className="profile-photo-actions"><button type="button" className="profile-change-photo" onClick={() => profilePhotoInputRef.current?.click()}><PixelIcon name="camera" size={14} /> Mudar imagem</button>{profileAvatar && <button type="button" className="profile-change-photo" onClick={removeProfilePhoto}>Remover</button>}</div><small className="profile-photo-hint">PNG, JPG, WEBP ou GIF animado (até 10 MB). A imagem é cortada no quadrado.</small></div>
               </div>
+              {(profileImageBusy || profileImageNotice) && <div className={`profile-image-notice ${profileImageNotice ? 'is-error' : ''}`} role={profileImageNotice ? 'alert' : 'status'}>{profileImageBusy ? 'Carregando imagem...' : profileImageNotice}</div>}
               <label className="profile-settings-field"><span>Nome</span><input autoFocus value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} maxLength={32} aria-label="Nome do perfil" /></label>
               <fieldset className="profile-status-fieldset">
                 <legend>Status</legend>
@@ -3878,6 +3845,15 @@ function App() {
           initialEdit={serversDialog.edit}
           onNavigate={openServerSignal}
           onClose={() => setServersDialog(null)}
+        />
+      )}
+
+      {coverEditor && (
+        <CoverFrameEditor
+          cover={coverEditor.cover}
+          frame={coverEditor.frame}
+          onCancel={() => setCoverEditor(null)}
+          onSave={saveCoverFrame}
         />
       )}
 

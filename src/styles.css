@@ -2892,6 +2892,7 @@ body.is-resizing-call-chat {
 .screen-share-overlay,
 .profile-settings-overlay,
 .app-settings-overlay,
+.cover-editor-overlay,
 .room-dialog-backdrop {
   position: fixed;
   z-index: 200;
@@ -2908,6 +2909,7 @@ body.is-resizing-call-chat {
 .screen-share-dialog,
 .profile-settings-dialog,
 .app-settings-dialog,
+.cover-editor-dialog,
 .room-dialog {
   display: flex;
   flex-direction: column;
@@ -3458,6 +3460,174 @@ body.is-resizing-call-chat {
 
 .profile-settings-preview small.profile-photo-hint {
   margin: 6px 0 0;
+}
+
+/* The cover editor opens on top of the profile dialog. */
+.cover-editor-overlay {
+  z-index: 210;
+}
+
+.cover-editor-dialog {
+  width: min(560px, calc(100vw - 24px));
+}
+
+.cover-editor-body {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.cover-editor-hint {
+  font-size: 11px;
+  color: var(--win-muted);
+}
+
+.cover-editor-frame,
+.cover-editor-preview {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--win-shadow);
+  box-shadow: var(--bevel-sunken);
+  background: #163d44;
+}
+
+.cover-editor-frame {
+  aspect-ratio: 3 / 1;
+  cursor: grab;
+  touch-action: none;
+}
+
+.cover-editor-frame:active {
+  cursor: grabbing;
+}
+
+.cover-editor-frame img,
+.cover-editor-preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  pointer-events: none;
+}
+
+.cover-editor-frame:focus-visible {
+  outline: 1px dotted #000000;
+  outline-offset: 2px;
+}
+
+.cover-editor-controls {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.cover-editor-positions {
+  margin: 0;
+  padding: 4px 8px 8px;
+  border: 1px solid var(--win-shadow);
+  box-shadow: inset 1px 1px 0 var(--win-highlight), 1px 1px 0 var(--win-highlight);
+}
+
+.cover-editor-positions legend {
+  padding: 0 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cover-editor-position-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 24px);
+  gap: 2px;
+}
+
+.cover-editor-position-grid button,
+.cover-editor-zoom button {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: var(--win-face);
+  box-shadow: var(--bevel-outset);
+  color: var(--win-text);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.cover-editor-position-grid button:active:not(:disabled),
+.cover-editor-zoom button:active:not(:disabled),
+.cover-editor-position-grid button.is-selected {
+  box-shadow: var(--bevel-pressed);
+}
+
+.cover-editor-position-grid button.is-selected {
+  background: #dcdcdc;
+  font-weight: 700;
+}
+
+.cover-editor-zoom button:disabled {
+  color: var(--win-muted);
+}
+
+.cover-editor-sliders {
+  display: grid;
+  gap: 8px;
+}
+
+.cover-editor-zoom {
+  display: grid;
+  grid-template-columns: auto 24px 1fr 24px 40px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cover-editor-readout {
+  font-size: 11px;
+  color: var(--win-muted);
+}
+
+.cover-editor-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cover-editor-zoom output {
+  font-weight: 400;
+  text-align: right;
+}
+
+.cover-editor-previews {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--win-muted);
+}
+
+.cover-editor-preview-wide {
+  width: 128px;
+  aspect-ratio: 16 / 9;
+}
+
+.cover-editor-preview-tall {
+  width: 60px;
+  aspect-ratio: 3 / 4;
+}
+
+.profile-image-notice {
+  padding: 4px 8px;
+  border: 1px solid var(--win-shadow);
+  background: #ffffe1;
+  font-size: 11px;
+}
+
+.profile-image-notice.is-error {
+  border-color: #a80000;
+  color: #a80000;
 }
 
 .profile-settings-preview {
