@@ -1,6 +1,6 @@
 {
   "name": "jump-p2p",
-  "version": "1.0.36",
+  "version": "1.0.37",
   "private": true,
   "type": "module",
   "description": "JUMP — salas privadas com mídia WebRTC e compartilhamento de tela híbrido",
@@ -83,6 +83,7 @@
     "build": "npm run generate:build-metadata && vite build",
     "build:native": "node scripts/build-native-capture.cjs",
     "test:call": "npm run build && electron tests/call-mesh.e2e.cjs",
+    "test:ui": "npm run build && electron tests/popup-close.e2e.cjs && electron tests/profile-media.e2e.cjs",
     "test:diagnostics": "npm run build && electron tests/screen-share-diagnostics.e2e.cjs",
     "test:update": "node --test tests/update-controller.test.cjs",
     "test:persistence": "node --test tests/rooms-persistence.test.cjs tests/room-session-store.test.cjs tests/room-ownership.test.cjs tests/server-directory.test.js tests/music-room.test.js",

@@ -93,9 +93,27 @@ function roomPermissions(socket, room) {
   return { isAdmin: Boolean(socket.isAdmin), canManage: canManageRoom(socket, room), ownerName: room.ownerName || '' };
 }
 
+// Profile images travel as data URLs. Oversized ones are dropped instead of
+// truncated: a truncated base64 payload is a corrupt image on every client.
+const MAX_AVATAR_CHARS = 760_000;
+const MAX_COVER_CHARS = 1_450_000;
+
+function cleanImageDataUrl(value, maxChars) {
+  const image = String(value || '');
+  if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(image)) return '';
+  return image.length <= maxChars ? image : '';
+}
+
 function cleanAvatar(value) {
-  const avatar = String(value || '');
-  return avatar.startsWith('data:image/') ? avatar.slice(0, 180000) : '';
+  return cleanImageDataUrl(value, MAX_AVATAR_CHARS);
+}
+
+function cleanCover(value) {
+  return cleanImageDataUrl(value, MAX_COVER_CHARS);
+}
+
+function publicPeer(peer) {
+  return { peerId: peer.peerId, clientId: peer.clientId, name: peer.name, avatar: peer.avatar, cover: peer.cover, status: peer.status, joinedAt: peer.joinedAt };
 }
 
 function cleanPresence(value) {
@@ -279,6 +297,7 @@ wss.on('connection', (socket, request) => {
   socket.clientId = '';
   socket.name = 'Você';
   socket.avatar = '';
+  socket.cover = '';
   socket.status = 'online';
   sockets.add(socket);
   send(socket, { type: 'hello', peerId: socket.peerId, server: { id: serverIdentity.id, name: serverIdentity.name }, isAdmin: socket.isAdmin });
@@ -320,6 +339,7 @@ wss.on('connection', (socket, request) => {
       const roomId = cleanText(message.roomId || 'jump-house', 64).toLowerCase().replace(/[^a-z0-9-_]/g, '-') || 'jump-house';
       const name = cleanText(message.name, 32) || 'Você';
       const avatar = cleanAvatar(message.avatar);
+      const cover = cleanCover(message.cover);
       const status = cleanPresence(message.status);
       const clientId = cleanText(message.clientId, 96) || socket.peerId;
       const requestedLabel = cleanText(message.roomName, 48);
@@ -342,6 +362,7 @@ wss.on('connection', (socket, request) => {
         const room = existingRoom;
         socket.name = name;
         socket.avatar = avatar;
+        socket.cover = cover;
         socket.status = status;
         socket.clientId = clientId;
         if (!room.createdAt) room.createdAt = Date.now();
@@ -362,7 +383,7 @@ wss.on('connection', (socket, request) => {
           peerId: socket.peerId,
           peers: [...room.members.values()]
             .filter((peer) => peer.peerId !== socket.peerId)
-            .map((peer) => ({ peerId: peer.peerId, clientId: peer.clientId, name: peer.name, avatar: peer.avatar, status: peer.status, joinedAt: peer.joinedAt })),
+            .map(publicPeer),
           count: room.members.size,
         });
         broadcastRooms();
@@ -387,6 +408,7 @@ wss.on('connection', (socket, request) => {
       socket.clientId = clientId;
       socket.name = name;
       socket.avatar = avatar;
+      socket.cover = cover;
       socket.status = status;
       socket.joinedAt = Date.now();
       room.members.set(socket.peerId, socket);
@@ -408,14 +430,14 @@ wss.on('connection', (socket, request) => {
         peerId: socket.peerId,
         peers: [...room.members.values()]
           .filter((peer) => peer.peerId !== socket.peerId)
-          .map((peer) => ({ peerId: peer.peerId, clientId: peer.clientId, name: peer.name, avatar: peer.avatar, status: peer.status, joinedAt: peer.joinedAt })),
+          .map(publicPeer),
         count: room.members.size,
       });
       broadcast(room, {
         type: 'peer-joined',
         roomId,
         joinedAt: socket.joinedAt,
-        peer: { peerId: socket.peerId, clientId: socket.clientId, name: socket.name, avatar: socket.avatar, status: socket.status, joinedAt: socket.joinedAt },
+        peer: publicPeer(socket),
         count: room.members.size,
       }, socket.peerId);
       broadcastRooms();
@@ -488,8 +510,9 @@ wss.on('connection', (socket, request) => {
       if (!room) return;
       socket.name = name;
       if (message.avatar !== undefined) socket.avatar = cleanAvatar(message.avatar);
+      if (message.cover !== undefined) socket.cover = cleanCover(message.cover);
       if (message.status !== undefined) socket.status = cleanPresence(message.status);
-      broadcast(room, { type: 'peer-updated', peer: { peerId: socket.peerId, clientId: socket.clientId, joinedAt: socket.joinedAt, name, avatar: socket.avatar, status: socket.status } }, socket.peerId);
+      broadcast(room, { type: 'peer-updated', peer: publicPeer(socket) }, socket.peerId);
       broadcastRooms();
       return;
     }
