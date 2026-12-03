@@ -69,6 +69,7 @@ export function MediaElement({ stream, muted = false, volume = 1, sinkId = '', c
 
 export function CallStreamCard({
   avatar,
+  cover = '',
   diagnosticsSession,
   hasVideo,
   isDeafened,
@@ -180,7 +181,7 @@ export function CallStreamCard({
 
   return (
     <article
-      className={`call-stream-card ${isSelf ? 'is-self' : ''} ${isFocused ? 'is-focused' : ''} ${showPausedShare ? 'is-paused' : ''} ${showsLiveVideo ? 'has-video' : 'is-audio-only'}`}
+      className={`call-stream-card ${isSelf ? 'is-self' : ''} ${isFocused ? 'is-focused' : ''} ${showPausedShare ? 'is-paused' : ''} ${showsLiveVideo ? 'has-video' : 'is-audio-only'} ${cover && !showsLiveVideo ? 'has-cover' : ''}`}
       onContextMenu={onContextMenu}
     >
       <div
@@ -195,6 +196,7 @@ export function CallStreamCard({
             ? 'use a roda do mouse para aplicar zoom · clique duas vezes para restaurar'
             : 'clique duas vezes para maximizar/restaurar'}
       >
+        {cover && !showsLiveVideo && <img className="call-stream-cover" src={cover} alt="" aria-hidden="true" draggable={false} />}
         {showsLiveVideo ? (
           <div
             className="call-stream-media-frame"
